@@ -25,7 +25,7 @@ SAM_API_KEY = os.environ.get("SAM_API_KEY", "")
 SAM_API = "https://api.sam.gov/assistance-listings/v1/search"
 # SAM.gov's free "Public API Key" tier is rate-limited as low as 10 requests/day,
 # so we deliberately pull just one page per run rather than paging the whole catalog.
-SAM_PAGE_SIZE = int(os.environ.get("SAM_PAGE_SIZE", "500"))
+SAM_PAGE_SIZE = int(os.environ.get("SAM_PAGE_SIZE", "100"))  # live API caps this at 100, despite docs saying 1000
 SAM_MAX_PAGES = int(os.environ.get("SAM_MAX_PAGES", "1"))
 STATE_GRANTS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_grants.csv")
 MAX_POSTS = int(os.environ.get("MAX_POSTS", "10"))
