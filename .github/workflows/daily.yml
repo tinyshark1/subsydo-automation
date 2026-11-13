@@ -17,4 +17,5 @@ jobs:
           WP_URL: https://subsydo.com
           WP_USER: ${{ secrets.WP_USER }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          SAM_API_KEY: ${{ secrets.SAM_API_KEY }}
           MAX_POSTS: "10"
