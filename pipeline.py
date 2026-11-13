@@ -22,6 +22,11 @@ WP = os.environ.get("WP_URL", "https://subsydo.com").rstrip("/")
 WP_USER = os.environ.get("WP_USER", "")
 WP_APP_PASSWORD = os.environ.get("WP_APP_PASSWORD", "")
 SAM_API_KEY = os.environ.get("SAM_API_KEY", "")
+SAM_API = "https://api.sam.gov/assistance-listings/v1/search"
+# SAM.gov's free "Public API Key" tier is rate-limited as low as 10 requests/day,
+# so we deliberately pull just one page per run rather than paging the whole catalog.
+SAM_PAGE_SIZE = int(os.environ.get("SAM_PAGE_SIZE", "500"))
+SAM_MAX_PAGES = int(os.environ.get("SAM_MAX_PAGES", "1"))
 STATE_GRANTS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_grants.csv")
 MAX_POSTS = int(os.environ.get("MAX_POSTS", "10"))
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"
@@ -139,6 +144,87 @@ def load_state_grants(path=STATE_GRANTS_CSV):
     return out
 
 
+def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
+    """Evergreen federal assistance programs (formerly the CFDA catalog)."""
+    if not SAM_API_KEY:
+        return []
+    out = []
+    for page in range(max_pages):
+        url = "%s?api_key=%s&status=Active&pageSize=%d&pageNumber=%d" % (
+            SAM_API, urllib.parse.quote(SAM_API_KEY, safe=""), page_size, page)
+        try:
+            _, txt = http(url, method="GET")
+        except Exception as e:
+            print("SAM fetch error on page %d: %s" % (page, e), file=sys.stderr)
+            break
+        data = json.loads(txt)
+        records = data.get("assistanceListingsData") or []
+        if not records:
+            break
+        out.extend(records)
+        if page + 1 >= data.get("totalPages", 1):
+            break
+    return out
+
+
+def build_sam(rec):
+    org = rec.get("federalOrganization") or {}
+    overview = rec.get("overview") or {}
+    app = rec.get("assistanceApplication") or {}
+    crit = rec.get("criteriaForApplying") or {}
+    fin = rec.get("financialInformation") or {}
+    proc = app.get("applicationProcedure") or {}
+
+    listing_id = str(rec.get("assistanceListingId") or rec.get("programId") or "")
+    title = (rec.get("title") or "").strip()
+    agency = (org.get("agency") or org.get("department") or "").strip()
+    agency_code = (org.get("agencyCode") or org.get("departmentCode") or "").strip() or ("SAM-" + listing_id)
+
+    desc = " ".join(p for p in (overview.get("objective"), overview.get("assistanceListingDescription")) if p).strip()
+
+    applicant = crit.get("applicant") or {}
+    bits = [t.get("name") for t in (applicant.get("types") or []) if t.get("name")]
+    adesc = applicant.get("description")
+    if isinstance(adesc, list):
+        bits.extend(d for d in adesc if d)
+    elif adesc:
+        bits.append(adesc)
+    eligibility_text = " ".join(bits).strip()
+
+    url = (rec.get("programWebPage") or proc.get("URL") or proc.get("opportunityPostedURL") or "").strip()
+
+    floor = ceiling = None
+    ranges = fin.get("rangeAndAverageAssistance") or []
+    if ranges:
+        latest = ranges[-1]
+        floor = to_int(latest.get("minimumAwardAmount"))
+        ceiling = to_int(latest.get("maximumAwardAmount")) or to_int(latest.get("averageAwardAmount"))
+
+    close, rolling = None, True
+    for d in ((app.get("deadlines") or {}).get("list") or []):
+        end = parse_date(d.get("end"))
+        if end and end >= dt.date.today():
+            close, rolling = end, False
+            break
+
+    return {
+        "id": "sam-" + listing_id,
+        "number": "SAM-" + listing_id,
+        "title": title,
+        "agency_code": agency_code,
+        "agency": agency,
+        "close": close,
+        "floor": floor,
+        "ceiling": ceiling,
+        "desc": desc,
+        "applicants": [],
+        "url": url,
+        "source": "sam",
+        "rolling": rolling,
+        "eligibility_text": eligibility_text,
+    }
+
+
 # ---- the 5 verification layers: each returns (passed, reason) ----
 def v1_official_source(g):
     host = urllib.parse.urlparse(g["url"]).hostname or ""
@@ -167,7 +253,7 @@ def v3_amount_consistent(g):
 
 
 def v4_eligibility_checked(g):
-    if g.get("source") == "state":
+    if g.get("source") in ("state", "sam"):
         ok = len(g["desc"]) >= 80 and len(g.get("eligibility_text", "")) >= 20
         return ok, "eligibility and description present" if ok else "eligibility text or description too short"
     ok_type = any(a.split(":")[0] in ELIGIBLE_CODES for a in g["applicants"])
@@ -203,7 +289,12 @@ def verify(g):
 
 
 def summary(g):
-    kind = "a state program from" if g.get("source") == "state" else "a federal grant from"
+    if g.get("source") == "state":
+        kind = "a state program from"
+    elif g.get("source") == "sam":
+        kind = "a federal assistance program from"
+    else:
+        kind = "a federal grant from"
     parts = ["%s is %s %s." % (g["title"], kind, g["agency"])]
     if g["ceiling"]:
         rng = money(g["ceiling"]) if not g["floor"] else "%s to %s" % (money(g["floor"]), money(g["ceiling"]))
@@ -347,6 +438,18 @@ def main():
     for g in state_grants:
         if counts["posted"] >= MAX_POSTS:
             break
+        process(g, counts)
+
+    sam_records = fetch_sam_listings()
+    print("fetched %d SAM candidates" % len(sam_records))
+    for rec in sam_records:
+        if counts["posted"] >= MAX_POSTS:
+            break
+        try:
+            g = build_sam(rec)
+        except Exception as e:
+            print("ERROR on SAM record %s: %s" % (rec.get("assistanceListingId"), e), file=sys.stderr)
+            continue
         process(g, counts)
 
     expired = 0 if DRY_RUN else expire_old()
