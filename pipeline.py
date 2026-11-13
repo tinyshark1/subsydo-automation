@@ -154,6 +154,10 @@ def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
             SAM_API, urllib.parse.quote(SAM_API_KEY, safe=""), page_size, page)
         try:
             _, txt = http(url, method="GET")
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:500]
+            print("SAM fetch error on page %d: HTTP %s: %s" % (page, e.code, body), file=sys.stderr)
+            break
         except Exception as e:
             print("SAM fetch error on page %d: %s" % (page, e), file=sys.stderr)
             break
