@@ -149,7 +149,7 @@ def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
     if not SAM_API_KEY:
         return []
     out = []
-    for page in range(max_pages):
+    for page in range(1, max_pages + 1):
         url = "%s?api_key=%s&status=Active&pageSize=%d&pageNumber=%d" % (
             SAM_API, urllib.parse.quote(SAM_API_KEY, safe=""), page_size, page)
         try:
@@ -166,7 +166,7 @@ def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
         if not records:
             break
         out.extend(records)
-        if page + 1 >= data.get("totalPages", 1):
+        if page >= data.get("totalPages", 1):
             break
     return out
 
