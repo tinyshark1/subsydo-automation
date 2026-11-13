@@ -178,7 +178,8 @@ def v4_eligibility_checked(g):
 def v5_link_live(g):
     try:
         status, _ = http(g["url"], headers={"Content-Type": "text/html"}, method="GET", timeout=20)
-        return status == 200, "HTTP %s" % status
+        ok = 200 <= status < 300
+        return ok, "HTTP %s" % status
     except Exception as e:
         return False, "link check failed: %s" % e
 
