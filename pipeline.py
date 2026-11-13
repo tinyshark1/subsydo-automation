@@ -22,6 +22,10 @@ WP_APP_PASSWORD = os.environ.get("WP_APP_PASSWORD", "")
 MAX_POSTS = int(os.environ.get("MAX_POSTS", "10"))
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"
 SMALL_BUSINESS_CODE = "23"  # Grants.gov applicant type: Small businesses
+ELIGIBLE_CODES = ("22", "23")  # 22 = for-profit organizations, 23 = small businesses
+STRONG = re.compile(r"small business|sbir|sttr|entrepreneur|microenterprise|rural business|value-added|start-?up|manufactur|business development|farm|producer|rancher|rural", re.I)
+BAD_AGENCY = re.compile(r"^(DOS|USDOJ|HHS-NIH|HHS-CDC|HHS-ACF)")
+TRUSTED_AGENCY = re.compile(r"^(SBA|USDA-RB|DOC-EDA)")
 MIN_DAYS_LEFT = 3
 
 
@@ -37,7 +41,7 @@ def http(url, data=None, headers=None, method=None, timeout=30):
 def search(rows=50):
     _, txt = http(API + "/search2", {
         "rows": rows, "keyword": "", "oppStatuses": "posted",
-        "eligibilities": SMALL_BUSINESS_CODE, "sortBy": "openDate|desc",
+        "eligibilities": "|".join(ELIGIBLE_CODES), "sortBy": "openDate|desc",
     })
     return json.loads(txt).get("data", {}).get("oppHits", [])
 
@@ -73,6 +77,13 @@ def money(n):
     return "$" + format(n, ",")
 
 
+def relevant(g):
+    """Skip research and foreign-aid grants that merely list small businesses as eligible."""
+    if BAD_AGENCY.match(g["agency_code"]):
+        return False
+    return bool(TRUSTED_AGENCY.match(g["agency_code"]) or STRONG.search(g["title"] + " " + g["desc"]))
+
+
 def build(hit, detail):
     syn = detail.get("synopsis") or {}
     opp_id = str(hit.get("id"))
@@ -80,6 +91,7 @@ def build(hit, detail):
         "id": opp_id,
         "number": hit.get("number") or detail.get("opportunityNumber") or opp_id,
         "title": strip_html(hit.get("title") or detail.get("opportunityTitle")),
+        "agency_code": hit.get("agencyCode") or "",
         "agency": strip_html(hit.get("agency") or syn.get("agencyName") or detail.get("agencyName")),
         "close": parse_date(hit.get("closeDate") or syn.get("responseDateStr") or syn.get("responseDate")),
         "floor": to_int(syn.get("awardFloor")),
@@ -115,7 +127,7 @@ def v3_amount_consistent(g):
 
 
 def v4_eligibility_checked(g):
-    ok_type = any(a.startswith(SMALL_BUSINESS_CODE + ":") or "small business" in a.lower() for a in g["applicants"])
+    ok_type = any(a.split(":")[0] in ELIGIBLE_CODES for a in g["applicants"])
     ok_text = len(g["desc"]) >= 80
     return ok_type and ok_text, "small business eligible, description present" if ok_type and ok_text else "not small-business eligible or text too short"
 
@@ -198,17 +210,41 @@ def post(g, flags):
     return json.loads(txt)["id"]
 
 
+def expire_old():
+    """Unpublish grants whose deadline has passed (they go back to draft, never deleted)."""
+    today = dt.date.today().isoformat()
+    page, n = 1, 0
+    while True:
+        try:
+            _, txt = wp("/grant?status=publish&per_page=100&page=%d" % page)
+        except urllib.error.HTTPError:
+            break
+        items = json.loads(txt)
+        for it in items:
+            d = (it.get("meta") or {}).get("deadline", "")
+            if d and d < today:
+                wp("/grant/%d" % it["id"], {"status": "draft"}, "POST")
+                n += 1
+        if len(items) < 100:
+            break
+        page += 1
+    return n
+
+
 def main():
     if not DRY_RUN and not (WP_USER and WP_APP_PASSWORD):
         sys.exit("WP_USER / WP_APP_PASSWORD not set")
     hits = search()
     print("fetched %d candidates" % len(hits))
-    posted = skipped = rejected = 0
+    posted = skipped = rejected = filtered = 0
     for hit in hits:
         if posted >= MAX_POSTS:
             break
         try:
             g = build(hit, fetch_detail(hit["id"]))
+            if not relevant(g):
+                filtered += 1
+                continue
             slug = slugify(g["number"] + "-" + g["title"])
             if not DRY_RUN and exists(slug):
                 skipped += 1
@@ -225,7 +261,12 @@ def main():
             posted += 1
         except Exception as e:
             print("ERROR on %s: %s" % (hit.get("id"), e), file=sys.stderr)
-    print("done: posted=%d skipped=%d rejected=%d" % (posted, skipped, rejected))
+    expired = 0 if DRY_RUN else expire_old()
+    line = "done: posted=%d skipped=%d rejected=%d filtered=%d expired=%d" % (posted, skipped, rejected, filtered, expired)
+    print(line)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write("### SubsyDo daily run\n" + line + "\n")
 
 
 if __name__ == "__main__":
