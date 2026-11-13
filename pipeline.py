@@ -27,6 +27,10 @@ SAM_API = "https://api.sam.gov/assistance-listings/v1/search"
 # so we deliberately pull just one page per run rather than paging the whole catalog.
 SAM_PAGE_SIZE = int(os.environ.get("SAM_PAGE_SIZE", "100"))  # live API caps this at 100, despite docs saying 1000
 SAM_MAX_PAGES = int(os.environ.get("SAM_MAX_PAGES", "1"))
+# Rotate which page we fetch each day (date-based, no state file needed) so the
+# ~7,300-listing catalog gets covered gradually over a ~80-day cycle instead of
+# the daily run always re-reading page 1.
+SAM_ROTATE_PAGES = int(os.environ.get("SAM_ROTATE_PAGES", "80"))
 STATE_GRANTS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_grants.csv")
 MAX_POSTS = int(os.environ.get("MAX_POSTS", "10"))
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"
@@ -149,7 +153,8 @@ def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
     if not SAM_API_KEY:
         return []
     out = []
-    for page in range(1, max_pages + 1):
+    start_page = (dt.date.today().toordinal() % SAM_ROTATE_PAGES) + 1
+    for page in range(start_page, start_page + max_pages):
         url = "%s?api_key=%s&status=Active&pageSize=%d&pageNumber=%d" % (
             SAM_API, urllib.parse.quote(SAM_API_KEY, safe=""), page_size, page)
         try:
@@ -250,6 +255,11 @@ def v2_deadline_valid(g, today=None):
 def v3_amount_consistent(g):
     f, c = g["floor"], g["ceiling"]
     if not c:
+        if g.get("source") == "sam":
+            # SAM.gov's own catalog frequently omits a dollar range (older schema
+            # records); the official link is still shown, so don't drop an
+            # otherwise-verified program just for a missing figure.
+            return True, "amount not listed by SAM.gov; official listing linked"
         return False, "no award ceiling"
     if f and f > c:
         return False, "floor above ceiling"
@@ -265,9 +275,16 @@ def v4_eligibility_checked(g):
     return ok_type and ok_text, "small business eligible, description present" if ok_type and ok_text else "not small-business eligible or text too short"
 
 
+LINK_CHECK_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
 def v5_link_live(g):
+    # Some .gov sites' bot-protection blocks the plain "SubsyDo-Pipeline/1.0" UA
+    # with a 403 even though the page is live in a real browser; a normal
+    # browser UA avoids that false rejection.
     try:
-        status, _ = http(g["url"], headers={"Content-Type": "text/html"}, method="GET", timeout=20)
+        status, _ = http(g["url"], headers={"Content-Type": "text/html", "User-Agent": LINK_CHECK_UA}, method="GET", timeout=20)
         ok = 200 <= status < 300
         return ok, "HTTP %s" % status
     except Exception as e:
@@ -303,6 +320,8 @@ def summary(g):
     if g["ceiling"]:
         rng = money(g["ceiling"]) if not g["floor"] else "%s to %s" % (money(g["floor"]), money(g["ceiling"]))
         parts.append("Awards range %s." % rng if g["floor"] else "Awards go up to %s." % rng)
+    elif g.get("source") == "sam":
+        parts.append("The award amount is not published in the federal catalog; see the official listing for current funding levels.")
     if g.get("rolling"):
         parts.append("Applications are accepted on a rolling basis with no fixed deadline.")
     elif g["close"]:
@@ -359,8 +378,12 @@ def term_id(taxonomy, name):
 
 def post(g, flags):
     short, desc = summary(g)
+    if g["ceiling"]:
+        amount_text = ("%s - %s" % (money(g["floor"]), money(g["ceiling"]))) if g["floor"] else "Up to " + money(g["ceiling"])
+    else:
+        amount_text = "See official listing"
     meta = {
-        "amount": money(g["floor"]) + " - " + money(g["ceiling"]) if g["floor"] else "Up to " + money(g["ceiling"]),
+        "amount": amount_text,
         "deadline": "Rolling" if g.get("rolling") else g["close"].isoformat(),
         "agency": g["agency"],
         "eligibility": g.get("eligibility_text") or "Small businesses (federal grant, see official listing for full requirements)",
