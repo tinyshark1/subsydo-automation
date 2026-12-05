@@ -17,6 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from openrouter_ai import enrich_grant
+
 API = "https://api.grants.gov/v1/api"
 WP = os.environ.get("WP_URL", "https://subsydo.com").rstrip("/")
 WP_USER = os.environ.get("WP_USER", "")
@@ -382,19 +384,42 @@ def post(g, flags):
         amount_text = ("%s - %s" % (money(g["floor"]), money(g["ceiling"]))) if g["floor"] else "Up to " + money(g["ceiling"])
     else:
         amount_text = "See official listing"
+    deadline_text = "Rolling" if g.get("rolling") else g["close"].isoformat()
+    elig_raw = g.get("eligibility_text") or "Small businesses (federal grant, see official listing for full requirements)"
+
+    enriched = enrich_grant(
+        title=g["title"],
+        desc=g.get("desc", desc),
+        agency=g["agency"],
+        eligibility_raw=elig_raw,
+        source=g.get("source", "federal"),
+        amount_text=amount_text,
+        deadline_text=deadline_text,
+    )
+
     meta = {
         "amount": amount_text,
-        "deadline": "Rolling" if g.get("rolling") else g["close"].isoformat(),
+        "amount_min": int(g.get("floor") or 0),
+        "amount_max": int(g.get("ceiling") or 0),
+        "deadline": deadline_text,
+        "is_rolling": bool(g.get("rolling")),
         "agency": g["agency"],
-        "eligibility": g.get("eligibility_text") or "Small businesses (federal grant, see official listing for full requirements)",
+        "eligibility": " | ".join(enriched["eligibility_bullets"]),
+        "plain_summary": enriched["plain_summary"],
         "source_url": g["url"],
         "verified_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     }
     meta.update(flags)
     state_term = state_term_id(g["number"][6:]) if g.get("source") == "state" else nationwide_term()
+    industry_terms = [term_id("grant_industry", name) for name in enriched["industries"]]
+    demo_terms = [term_id("grant_demographic", name) for name in enriched["demographics"]]
+    level_terms = [term_id("grant_level", enriched["grant_level"])]
+
     body = {"title": g["title"], "slug": slugify(g["number"] + "-" + g["title"]), "status": "publish",
-            "excerpt": short, "content": "<p>%s</p><p>%s</p>" % (html.escape(short), html.escape(desc)),
-            "meta": meta, "grant_state": [state_term]}
+            "excerpt": enriched["plain_summary"] or short,
+            "content": "<p>%s</p><p>%s</p>" % (html.escape(short), html.escape(desc)),
+            "meta": meta, "grant_state": [state_term],
+            "grant_industry": industry_terms, "grant_demographic": demo_terms, "grant_level": level_terms}
     _, txt = wp("/grant", body, "POST")
     return json.loads(txt)["id"]
 
