@@ -328,7 +328,7 @@ def summary(g):
     elif g["close"]:
         parts.append("Applications close %s." % g["close"].strftime("%B %d, %Y"))
     parts.append(g.get("eligibility_text") or "It is open to small businesses.")
-    desc = g["desc"][:600].rsplit(" ", 1)[0] + "..." if len(g["desc"]) > 600 else g["desc"]
+    desc = g["desc"][:2000].rsplit(" ", 1)[0] + "..." if len(g["desc"]) > 2000 else g["desc"]
     return " ".join(parts), desc
 
 
