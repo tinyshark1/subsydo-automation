@@ -257,11 +257,10 @@ def v2_deadline_valid(g, today=None):
 def v3_amount_consistent(g):
     f, c = g["floor"], g["ceiling"]
     if not c:
-        if g.get("source") == "sam":
-            # SAM.gov's own catalog frequently omits a dollar range (older schema
-            # records); the official link is still shown, so don't drop an
-            # otherwise-verified program just for a missing figure.
-            return True, "amount not listed by SAM.gov; official listing linked"
+        if g.get("source") in ("sam", "state"):
+            # Catalog/state portal entries may omit a fixed dollar ceiling;
+            # the official listing is linked as "See official listing".
+            return True, "amount not listed; official listing linked"
         return False, "no award ceiling"
     if f and f > c:
         return False, "floor above ceiling"
