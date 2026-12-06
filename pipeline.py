@@ -456,12 +456,14 @@ def post(g, flags):
     industry_terms = [term_id("grant_industry", name) for name in enriched["industries"]]
     demo_terms = [term_id("grant_demographic", name) for name in enriched["demographics"]]
     level_terms = [term_id("grant_level", enriched["grant_level"])]
+    readiness_terms = [term_id("grant_readiness", name) for name in enriched.get("readiness_tags", [])]
 
     body = {"title": g["title"], "slug": slugify(g["number"] + "-" + g["title"]), "status": "publish",
             "excerpt": enriched["plain_summary"] or short,
             "content": "<p>%s</p><p>%s</p>" % (html.escape(short), html.escape(desc)),
             "meta": meta, "grant_state": [state_term],
-            "grant_industry": industry_terms, "grant_demographic": demo_terms, "grant_level": level_terms}
+            "grant_industry": industry_terms, "grant_demographic": demo_terms,
+            "grant_level": level_terms, "grant_readiness": readiness_terms}
     try:
         _, txt = wp("/grant", body, "POST")
     except urllib.error.HTTPError as e:

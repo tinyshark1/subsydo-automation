@@ -90,6 +90,16 @@ def rule_based_classify(title: str, desc: str, agency: str, eligibility_raw: str
         demographics = ["All Small Businesses"]
 
     grant_level = "State" if source == "state" else ("Foundation" if source == "foundation" else "Federal")
+    readiness_tags: list[str] = []
+    if re.search(r"\b(reimburs|reimburses|reimbursement)\b", blob, re.I):
+        readiness_tags.append("Reimbursement Grant")
+    if re.search(r"\b(1:1|matching funds|cost share|cost-sharing|required match)\b", blob, re.I):
+        readiness_tags.append("Match Required")
+    if grant_level == "Federal":
+        readiness_tags.append("SAM.gov UEI Required")
+    if not readiness_tags:
+        readiness_tags.append("Direct / No Match Noted")
+
     bullets = split_concatenated_eligibility(eligibility_raw)
 
     cleaned_desc = clean_text(desc)
@@ -105,6 +115,7 @@ def rule_based_classify(title: str, desc: str, agency: str, eligibility_raw: str
         "industries": industries[:3],
         "demographics": demographics[:3],
         "grant_level": grant_level,
+        "readiness_tags": readiness_tags,
         "ai_provider": "rule-based",
     }
 
@@ -197,6 +208,7 @@ def enrich_grant(
                 "industries": industries[:3],
                 "demographics": demographics[:3],
                 "grant_level": fallback["grant_level"],
+                "readiness_tags": fallback["readiness_tags"],
                 "ai_provider": model,
             }
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError):
