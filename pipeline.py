@@ -94,7 +94,7 @@ def money(n):
 
 def relevant(g):
     """Skip research and foreign-aid grants that merely list small businesses as eligible."""
-    if g.get("source") == "state":
+    if g.get("source") in ("state", "foundation"):
         return True  # hand-curated list is pre-vetted for relevance
     if BAD_AGENCY.match(g["agency_code"]):
         return False
@@ -144,6 +144,35 @@ def load_state_grants(path=STATE_GRANTS_CSV):
                 "applicants": [],
                 "url": (row.get("url") or "").strip(),
                 "source": "state",
+                "rolling": rolling,
+                "eligibility_text": (row.get("eligibility") or "").strip(),
+            })
+    return out
+
+
+def load_foundation_grants(path=None):
+    """Hand-curated corporate/foundation small business grants."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "foundation_grants.csv")
+    if not os.path.exists(path):
+        return []
+    out = []
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            title = (row.get("title") or "").strip()
+            rolling = (row.get("rolling") or "").strip().lower() == "yes"
+            out.append({
+                "id": "foundation-" + slugify(title),
+                "number": "FOUNDATION",
+                "title": title,
+                "agency_code": "FOUNDATION",
+                "agency": (row.get("agency") or "").strip(),
+                "close": None if rolling else parse_date(row.get("deadline")),
+                "floor": to_int(row.get("amount_min")),
+                "ceiling": to_int(row.get("amount_max")),
+                "desc": (row.get("description") or "").strip(),
+                "applicants": [],
+                "url": (row.get("url") or "").strip(),
+                "source": "foundation",
                 "rolling": rolling,
                 "eligibility_text": (row.get("eligibility") or "").strip(),
             })
@@ -239,6 +268,9 @@ def build_sam(rec):
 # ---- the 5 verification layers: each returns (passed, reason) ----
 def v1_official_source(g):
     host = urllib.parse.urlparse(g["url"]).hostname or ""
+    if g.get("source") == "foundation":
+        ok = bool(host and g["agency"])
+        return ok, "curated foundation source with named sponsor" if ok else "foundation URL or sponsor missing"
     official_tld = host.endswith(".gov") or (g.get("source") == "state" and host.endswith(".edu"))
     ok = official_tld and bool(g["agency"])
     return ok, "official source with named agency" if ok else "source not .gov (or .edu for state programs) or agency missing"
@@ -268,7 +300,7 @@ def v3_amount_consistent(g):
 
 
 def v4_eligibility_checked(g):
-    if g.get("source") in ("state", "sam"):
+    if g.get("source") in ("state", "sam", "foundation"):
         ok = len(g["desc"]) >= 80 and len(g.get("eligibility_text", "")) >= 20
         return ok, "eligibility and description present" if ok else "eligibility text or description too short"
     ok_type = any(a.split(":")[0] in ELIGIBLE_CODES for a in g["applicants"])
@@ -501,6 +533,13 @@ def main():
     state_grants = load_state_grants()
     print("loaded %d state candidates" % len(state_grants))
     for g in state_grants:
+        if counts["posted"] >= MAX_POSTS:
+            break
+        process(g, counts)
+
+    foundation_grants = load_foundation_grants()
+    print("loaded %d foundation candidates" % len(foundation_grants))
+    for g in foundation_grants:
         if counts["posted"] >= MAX_POSTS:
             break
         process(g, counts)
