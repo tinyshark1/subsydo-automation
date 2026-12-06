@@ -369,12 +369,23 @@ def state_term_id(code):
 
 
 def term_id(taxonomy, name):
-    _, txt = wp("/%s?search=%s" % (taxonomy, urllib.parse.quote(name)))
+    _, txt = wp("/%s?search=%s&per_page=50" % (taxonomy, urllib.parse.quote(name)))
     for t in json.loads(txt):
-        if t["name"] == name:
+        if html.unescape(t.get("name", "")).lower() == name.lower():
             return t["id"]
-    _, txt = wp("/%s" % taxonomy, {"name": name}, "POST")
-    return json.loads(txt)["id"]
+    try:
+        _, txt = wp("/%s" % taxonomy, {"name": name}, "POST")
+        return json.loads(txt)["id"]
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        try:
+            err_json = json.loads(err_body)
+            tid = (err_json.get("data") or {}).get("term_id")
+            if tid:
+                return int(tid)
+        except Exception:
+            pass
+        raise RuntimeError(f"WP term_id({taxonomy}, {name!r}) failed {e.code}: {err_body}") from e
 
 
 def post(g, flags):
@@ -419,7 +430,10 @@ def post(g, flags):
             "content": "<p>%s</p><p>%s</p>" % (html.escape(short), html.escape(desc)),
             "meta": meta, "grant_state": [state_term],
             "grant_industry": industry_terms, "grant_demographic": demo_terms, "grant_level": level_terms}
-    _, txt = wp("/grant", body, "POST")
+    try:
+        _, txt = wp("/grant", body, "POST")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"WP POST /grant failed {e.code}: {e.read().decode('utf-8', errors='replace')}") from e
     return json.loads(txt)["id"]
 
 
