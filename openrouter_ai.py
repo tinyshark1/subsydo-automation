@@ -127,8 +127,8 @@ def _call_openrouter(model: str, api_key: str, prompt: str, timeout: int = 25) -
             {
                 "role": "system",
                 "content": (
-                    "You are a US small business grant editor. Return ONLY valid JSON with keys: "
-                    "plain_summary (2 concise plain-English sentences, max 320 chars), "
+                    "You are a US small business grant SEO editor. Return ONLY valid JSON with keys: "
+                    "plain_summary (3 clear, keyword-rich plain-English sentences covering who funds it, award/scope, and small business use-cases, max 520 chars), "
                     "eligibility_bullets (array of 2-6 short clear strings), "
                     f"industries (array of 1-3 from: {', '.join(CANONICAL_INDUSTRIES)}), "
                     f"demographics (array of 1-3 from: {', '.join(CANONICAL_DEMOGRAPHICS)})."
