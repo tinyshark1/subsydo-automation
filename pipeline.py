@@ -53,7 +53,7 @@ def http(url, data=None, headers=None, method=None, timeout=30):
         return r.status, r.read().decode("utf-8", "replace")
 
 
-def search(rows=50):
+def search(rows=150):
     _, txt = http(API + "/search2", {
         "rows": rows, "keyword": "", "oppStatuses": "posted",
         "eligibilities": "|".join(ELIGIBLE_CODES), "sortBy": "openDate|desc",
@@ -199,10 +199,20 @@ def fetch_sam_listings(page_size=SAM_PAGE_SIZE, max_pages=SAM_MAX_PAGES):
             break
         data = json.loads(txt)
         records = data.get("assistanceListingsData") or []
+        total_pages = int(data.get("totalPages") or 1)
+        if not records and page > total_pages and total_pages >= 1:
+            wrapped_page = ((page - 1) % total_pages) + 1
+            wrap_url = "%s?api_key=%s&status=Active&pageSize=%d&pageNumber=%d" % (
+                SAM_API, urllib.parse.quote(SAM_API_KEY, safe=""), page_size, wrapped_page)
+            try:
+                _, wrap_txt = http(wrap_url, method="GET")
+                records = json.loads(wrap_txt).get("assistanceListingsData") or []
+            except Exception as e:
+                print("SAM wrap fetch error on page %d: %s" % (wrapped_page, e), file=sys.stderr)
         if not records:
             break
         out.extend(records)
-        if page >= data.get("totalPages", 1):
+        if page >= total_pages:
             break
     return out
 
