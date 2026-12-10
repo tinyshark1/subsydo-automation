@@ -1,0 +1,30 @@
+name: SubsyDo auto-retry on failure
+
+on:
+  workflow_run:
+    workflows: ["SubsyDo daily grants"]
+    types:
+      - completed
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Wait 60s before retry
+        run: sleep 60
+      - name: Retry grants pipeline
+        env:
+          WP_URL: https://subsydo.com
+          WP_USER: ${{ secrets.WP_USER }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          SAM_API_KEY: ${{ secrets.SAM_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODELS: deepseek/deepseek-chat-v3-0324:free,google/gemini-2.0-flash-exp:free,meta-llama/llama-3.3-70b-instruct:free,qwen/qwen-2.5-72b-instruct:free
+          MAX_POSTS: "10"
+        run: python pipeline.py
